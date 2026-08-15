@@ -1,0 +1,136 @@
+schema_version: codefly.provider-manifest/v0
+protocol_version: codefly.provider/v0
+state_schema_versions: [1]
+agent:
+  kind: codefly:provider
+  publisher: codefly.dev
+  name: posthog
+  version: 0.1.0
+default_deletion_policy: retain
+
+permissions:
+  required:
+    - id: project-observe
+      action: project.observe
+      resource: "provider:posthog/${workspace}/${environment}/${binding}/${resource_type}"
+      resource_type: posthog.project
+      reason: Read the exact PostHog project and attest its public capture key.
+      risk: low
+      credential_purpose: management
+  optional:
+    - id: privacy-suppress
+      action: privacy.suppress
+      resource: "provider:posthog/${workspace}/${environment}/${binding}/${resource_type}"
+      resource_type: posthog.privacy-deletion
+      reason: Submit one explicitly approved person, event, and recording deletion request.
+      risk: critical
+      credential_purpose: management
+
+resource_types:
+  - id: posthog.project
+    actions: [observe, no-op, blocked, project-output]
+  - id: posthog.privacy-deletion
+    actions: [create, no-op, blocked]
+
+requests:
+  - id: project.retrieve
+    permissions: [project-observe]
+    resource_type: posthog.project
+    action: observe
+    origin_rule: management
+    operation: retrieve
+    method: GET
+    path_template: /api/projects/{project_id}/
+    remote_id_parameters: [project_id]
+    request_byte_budget: 4096
+    response_byte_budget: 131072
+    read_only: true
+    response_schema: project
+    credential_purposes: [management]
+  - id: privacy.bulk-delete
+    permissions: [privacy-suppress]
+    resource_type: posthog.privacy-deletion
+    action: create
+    origin_rule: management
+    operation: create
+    method: POST
+    path_template: /api/projects/{project_id}/persons/bulk_delete/
+    remote_id_parameters: [project_id]
+    allowed_body_fields: [distinct_ids, delete_events, delete_recordings, keep_person]
+    request_byte_budget: 16384
+    response_byte_budget: 65536
+    read_only: false
+    response_schema: privacy-deletion
+    credential_purposes: [management]
+
+origin_rules:
+  - id: capture
+    defaults: [https://us.i.posthog.com, https://eu.i.posthog.com]
+    schemes: [https]
+    host_patterns: [us.i.posthog.com, eu.i.posthog.com]
+    ports: [443]
+    binding_override: within-rule
+    private_network_classes: [public]
+  - id: management
+    defaults: [https://us.posthog.com, https://eu.posthog.com]
+    schemes: [https]
+    host_patterns: [us.posthog.com, eu.posthog.com]
+    ports: [443]
+    binding_override: within-rule
+    private_network_classes: [public]
+
+credential_purposes:
+  - id: management
+    minimum_scope: Read the selected project; person:write is required only for an explicitly approved privacy deletion action.
+    permitted_consumer: management
+  - id: runtime
+    minimum_scope: Capture product analytics and session replay only.
+    permitted_consumer: runtime
+
+response_schemas:
+  - id: project
+    fields:
+      - selector: {version: v1, path: "$.id"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.project_id"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.uuid"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.name"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.organization"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.api_token"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.session_recording_opt_in"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.secret_api_token"}
+        disposition: SUPPRESS_REPORT_PRESENCE
+      - selector: {version: v1, path: "$.secret_api_token_backup"}
+        disposition: SUPPRESS_REPORT_PRESENCE
+  - id: privacy-deletion
+    fields:
+      - selector: {version: v1, path: "$.persons_found"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.persons_deleted"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.events_queued_for_deletion"}
+        disposition: FORWARD_SAFE
+      - selector: {version: v1, path: "$.recordings_queued_for_deletion"}
+        disposition: FORWARD_SAFE
+
+projections:
+  - id: product-analytics
+    contract: codefly.dev/configuration/product-analytics@1
+
+sandbox:
+  network: deny
+
+state:
+  schema_versions: [1]
+  import_identity: false
+  replace: false
+  delete: false
+  stepwise_upgrade: false
+
+diagnostic_namespace: provider.posthog.
